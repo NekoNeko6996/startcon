@@ -1,0 +1,156 @@
+package com.example.startcon.seed;
+
+import java.io.IOException;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.HashMap;
+import java.util.Map;
+
+import com.example.startcon.conference.Conference;
+import com.example.startcon.conference.ConferenceRepository;
+import com.example.startcon.schedule.ScheduleBreak;
+import com.example.startcon.schedule.ScheduleBreakRepository;
+import com.example.startcon.schedule.Session;
+import com.example.startcon.schedule.SessionRepository;
+import com.example.startcon.speakers.Speaker;
+import com.example.startcon.speakers.SpeakerRepository;
+import com.example.startcon.submission.Submission;
+import com.example.startcon.submission.SubmissionRepository;
+import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.core.io.Resource;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Loads the startcon 2027 sample data from JSON on startup, when the database is empty.
+ */
+@Component
+@RequiredArgsConstructor 
+class SampleDataLoader implements CommandLineRunner {
+
+	private static final Logger log = LoggerFactory.getLogger(SampleDataLoader.class);
+
+	private final JsonMapper jsonMapper;
+
+	private final Resource file;
+
+	private final ConferenceRepository conferences;
+
+	private final SpeakerRepository speakers;
+
+	private final SubmissionRepository submissions;
+
+	private final SessionRepository sessions;
+
+	private final ScheduleBreakRepository breaks;
+
+	@Override
+	@Transactional
+	public void run(String... args) throws IOException {
+		if (conferences.count() > 0) {
+			log.info("Sample data already loaded, skipping {}", file.getFilename());
+			return;
+		}
+
+		// The auto-configured JsonMapper already knows java.time. No modules to register.
+		SampleData data = jsonMapper.readValue(file.getInputStream(), SampleData.class);
+
+		var c = data.conference();
+		ZoneId zone = ZoneId.of(c.timeZone());
+		Conference conference = conferences.save(
+			new Conference(
+				null, 
+				c.name(), 
+				c.city(), 
+				c.venue(), 
+				c.timeZone(),
+				c.startsOn(), 
+				c.endsOn(), 
+				instant(c.cfpOpensAt(), zone), 
+				instant(c.cfpClosesAt(), zone)
+			)
+		);
+
+		Map<String, Speaker> byUsername = new HashMap<>();
+		for (SampleData.SpeakerJson s : data.speakers()) {
+			byUsername.put(
+				s.githubUsername(), 
+				speakers.save(new Speaker(null, s.name(), s.email(), s.jobTitle(),
+				s.company(), s.bio(), s.githubUsername(), s.avatarUrl()))
+			);
+		}
+
+		for (SampleData.TalkJson t : data.talks()) {
+			// A typo in the file gets a clear message, not a NullPointerException.
+			Speaker speaker = byUsername.get(t.speaker());
+			if (speaker == null) {
+				throw new IllegalStateException("Talk \"%s\" names speaker \"%s\", but %s has no speaker with that GitHub username"
+					.formatted(t.title(), t.speaker(), file.getFilename())
+				);
+			}
+			
+			Submission submission = submissions.save(
+				new Submission(
+					null, 
+					conference.id(), 
+					speaker.id(), 
+					t.title(), 
+					t.description(), 
+					t.level(), 
+					t.format(), 
+					t.track(), 
+					t.status(), 
+					instant(t.submittedAt(), zone)
+				)
+			);
+
+			// Accepted talks have a room and a time slot
+			var slot = t.session();
+			if (slot != null) {
+				sessions.save(
+					new Session(
+						null, 
+						conference.id(), 
+						submission.id(), 
+						slot.room(),
+						instant(slot.day(), slot.starts(), zone), instant(slot.day(), slot.ends(), zone)
+					)
+				);
+			}
+		}
+
+		data.breaks().forEach(b -> breaks.save(
+			new ScheduleBreak(
+				null, 
+				conference.id(), 
+				b.label(),
+				instant(b.day(), b.starts(), zone), 
+				instant(b.day(), b.ends(), zone)
+			)
+		));
+
+		log.info(
+			"Loaded {} with {} speakers and {} talks from {}", 
+			conference.name(), 
+			data.speakers().size(),
+			data.talks().size(), 
+			file.getFilename()
+		);
+	}
+
+	private static Instant instant(LocalDateTime local, ZoneId zone) {
+		return local.atZone(zone).toInstant();
+	}
+
+	private static Instant instant(LocalDate day, LocalTime time, ZoneId zone) {
+		return instant(day.atTime(time), zone);
+	}
+
+}
