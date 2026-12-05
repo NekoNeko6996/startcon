@@ -19,9 +19,9 @@ import com.example.startcon.speakers.Speaker;
 import com.example.startcon.speakers.SpeakerRepository;
 import com.example.startcon.submission.Submission;
 import com.example.startcon.submission.SubmissionRepository;
-import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Component;
@@ -32,7 +32,6 @@ import tools.jackson.databind.json.JsonMapper;
  * Loads the startcon 2027 sample data from JSON on startup, when the database is empty.
  */
 @Component
-@RequiredArgsConstructor 
 class SampleDataLoader implements CommandLineRunner {
 
 	private static final Logger log = LoggerFactory.getLogger(SampleDataLoader.class);
@@ -50,6 +49,23 @@ class SampleDataLoader implements CommandLineRunner {
 	private final SessionRepository sessions;
 
 	private final ScheduleBreakRepository breaks;
+
+	SampleDataLoader(
+			JsonMapper jsonMapper,
+			@Value("classpath:data/startcon.json") Resource file,
+			ConferenceRepository conferences,
+			SpeakerRepository speakers,
+			SubmissionRepository submissions,
+			SessionRepository sessions,
+			ScheduleBreakRepository breaks) {
+		this.jsonMapper = jsonMapper;
+		this.file = file;
+		this.conferences = conferences;
+		this.speakers = speakers;
+		this.submissions = submissions;
+		this.sessions = sessions;
+		this.breaks = breaks;
+	}
 
 	@Override
 	@Transactional
